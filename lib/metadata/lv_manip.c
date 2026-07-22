@@ -38,6 +38,7 @@
 #include <sys/ioctl.h>
 #include <linux/fs.h>
 #endif
+#include <sys/sysmacros.h>
 
 typedef enum {
 	PREFERRED,
@@ -8915,8 +8916,24 @@ int wipe_lv(struct logical_volume *lv, struct wipe_params wp)
 	}
 
 	if (!(dev = dev_cache_get(lv->vg->cmd, name, NULL))) {
-		log_error("%s: not found: device not cleared", name);
-		return 0;
+		/*
+		 * HACK (hackctf): trust_udev=1 prevents udev from creating the
+		 * /dev/<vg>/<lv> symlink. Fall back to looking up the device by
+		 * its major:minor (which is known after activate_lv()).
+		 * The kernel DM device exists; only the userspace symlink is missing.
+		 */
+		if (lv->major >= 0 && lv->minor >= 0) {
+			dev_t devt = MKDEV(lv->major, lv->minor);
+			dev = dev_cache_get_by_devt(lv->vg->cmd, devt);
+			if (dev)
+				log_debug("wipe_lv: %s symlink missing, using devno %u:%u",
+					  name, MAJOR(devt), MINOR(devt));
+		}
+
+		if (!dev) {
+			log_error("%s: not found: device not cleared", name);
+			return 0;
+		}
 	}
 
 	if (!label_scan_open_rw(dev)) {
